@@ -2,6 +2,15 @@
 
 This portfolio project (by Erick Guagua, Physics B.Sc.) aims to forecast the next-day returns of the S&P 500 index using advanced machine learning (ML) and deep learning (DL) methods. The goals are to engineer informative features from historical price data, evaluate a range of models (e.g. random forests, XGBoost, neural networks), and deploy an interactive Streamlit dashboard for visualization and real-time forecasting. This approach could help financial analysts and quants anticipate market movements and inform trading or hedging strategies, while acknowledging the inherent unpredictability of markets
 
+## Run the baseline app from a clean checkout
+
+```bash
+python -m pip install -r requirements-baseline.txt
+streamlit run notebooks/09_deploy_streamlit.py
+```
+
+When the trained artifacts are absent, the app shows an expanding historical mean and a zero-return forecast, with historical errors on matching dates. Each historical prediction uses earlier observations. The cutoff controls which market closes are used. A local `data/raw/sp500.csv` with `Date` and `Close` columns serves as an offline fallback. The baseline path was tested with Yahoo Finance data. The trained ensemble requires the six model and scaler files reported by the app and its training dependencies.
+
 ## Project Structure
 
 sp500-return-forecast/
