@@ -5,15 +5,57 @@ import pandas as pd
 import numpy as np
 import yfinance as yf
 from pathlib           import Path
-from ta.momentum       import rsi
-from ta.trend          import macd_diff
-import joblib, xgboost as xgb
-from tensorflow.keras.models import load_model
-from sklearn.metrics          import mean_absolute_error, r2_score
 
 # ─────────── Paths & Model Loading ───────────
 BASE       = Path(__file__).resolve().parent.parent
 models_dir = BASE/"models"
+
+required_artifacts = (
+    "rf_tuned_model.joblib", "xgb_model.json", "ensemble_model.joblib",
+    "mlp_improved_model.h5", "lstm_improved_model.h5", "scaler.pkl",
+)
+missing_artifacts = [name for name in required_artifacts if not (models_dir / name).is_file()]
+if missing_artifacts:
+    st.title("S&P 500 Next-Day Return Forecast")
+    st.info("Baseline mode. The trained model files are unavailable in this checkout.")
+    as_of = st.date_input("Data cutoff", pd.Timestamp.today().date())
+    cutoff = pd.Timestamp(as_of)
+
+    @st.cache_data(ttl=3600, show_spinner=False)
+    def baseline_prices(end):
+        downloads = yf.download("^GSPC", start="2010-01-01", end=end,
+                                progress=False, threads=False, multi_level_index=False)
+        if not downloads.empty:
+            return downloads["Close"].dropna()
+        local = BASE / "data" / "raw" / "sp500.csv"
+        if local.is_file():
+            return pd.read_csv(local, index_col="Date", parse_dates=True)["Close"].dropna()
+        return pd.Series(dtype=float)
+
+    if cutoff <= pd.Timestamp("2010-01-01"):
+        st.error("Choose a cutoff after January 1, 2010.")
+        st.stop()
+    close = baseline_prices((cutoff + pd.Timedelta(days=1)).strftime("%Y-%m-%d")).sort_index()
+    close = close.loc[close.index <= cutoff]
+    returns = np.log(close / close.shift(1)).dropna()
+    predictions = returns.expanding(min_periods=252).mean().shift(1).dropna()
+    if predictions.empty:
+        st.error("The baseline needs at least 254 historical closes.")
+        st.stop()
+    actual = returns.loc[predictions.index]
+    st.caption(f"Latest close used: {close.index[-1].date()}. Forecast horizon: one market session.")
+    st.line_chart(close)
+    st.metric("Expanding-mean forecast", f"{returns.mean():.4%}")
+    st.metric("Zero-return forecast", "0.0000%")
+    st.metric("Historical expanding-mean MAE", f"{(actual - predictions).abs().mean():.4%}")
+    st.metric("Historical zero-baseline MAE", f"{actual.abs().mean():.4%}")
+    st.stop()
+
+from ta.momentum import rsi
+from ta.trend import macd_diff
+import joblib
+import xgboost as xgb
+from tensorflow.keras.models import load_model
 
 rf        = joblib.load(models_dir/"rf_tuned_model.joblib")
 xgb_m     = xgb.XGBRegressor(); xgb_m.load_model(str(models_dir/"xgb_model.json"))
@@ -43,7 +85,8 @@ st.title("📈 S&P 500 Next-Day Return Forecast")
 as_of = st.date_input("Forecast date", pd.Timestamp.today().normalize())
 
 # ─────────── Data Download with Fallback ───────────
-start, end = "2010-01-01", "2025-01-01"
+start = "2010-01-01"
+end = (pd.Timestamp(as_of) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 local_csv = BASE/"data"/"raw"/"sp500.csv"
 
 # 1) Attempt yfinance download (single thread to minimize extra requests)
@@ -52,13 +95,15 @@ data = yf.download(
     start=start,
     end=end,
     progress=False,
-    threads=False
+    threads=False,
+    multi_level_index=False,
 )
 
 # 2) If it failed or is empty, fall back to the local CSV
 if data is None or data.empty:
     st.warning("⚠️ Live download failed or returned empty—loading local CSV instead.")
     data = pd.read_csv(local_csv, index_col="Date", parse_dates=True)
+data = data.loc[data.index <= pd.Timestamp(as_of)]
 
 # 3) If still empty, stop
 if data.empty:
